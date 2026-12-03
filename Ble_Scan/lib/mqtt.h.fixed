@@ -1,0 +1,148 @@
+#ifndef MQTT_H
+#define MQTT_H
+
+#include <WiFi.h>
+#include <PubSubClient.h>
+
+// Cau hinh Wi-Fi
+const char* ssid = "Rang Dong Lab_2G";
+const char* password = "ktdt123456";
+
+// Cau hinh MQTT Broker: IP may tinh dang chay Mosquitto
+const char* mqtt_server = "192.168.31.190";
+const int mqtt_port = 1883;
+const char* mqtt_user = "";
+const char* mqtt_password = "";
+const char* topic_rssi = "sensor/rssi";
+const char* topic_command = "sensor/command";
+
+WiFiClient espClient;
+PubSubClient client(espClient);
+
+String device_id = "ESP32_5";
+String mac_address;
+bool transmitting = false;
+unsigned long start_time = 0;
+const int ledPin = 12;
+
+void callback(char* topic, byte* payload, unsigned int length);
+void reconnect_mqtt();
+
+void setup_wifi() {
+  Serial.println("Ket noi Wi-Fi...");
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\nWi-Fi ket noi thanh cong!");
+  Serial.print("ESP32 IP: ");
+  Serial.println(WiFi.localIP());
+  Serial.print("MQTT Broker IP: ");
+  Serial.println(mqtt_server);
+
+  mac_address = WiFi.macAddress();
+  Serial.print("MAC Address: ");
+  Serial.println(mac_address);
+
+  pinMode(ledPin, OUTPUT);
+  digitalWrite(ledPin, LOW);
+}
+
+void reconnect_mqtt() {
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.println("Mat Wi-Fi, dang ket noi lai...");
+    WiFi.reconnect();
+    delay(1000);
+  }
+
+  while (!client.connected()) {
+    Serial.print("Dang ket noi MQTT den ");
+    Serial.print(mqtt_server);
+    Serial.print(":");
+    Serial.println(mqtt_port);
+
+    bool connected;
+    if (strlen(mqtt_user) > 0) {
+      connected = client.connect(device_id.c_str(), mqtt_user, mqtt_password);
+    } else {
+      connected = client.connect(device_id.c_str());
+    }
+
+    if (connected) {
+      Serial.println("MQTT ket noi thanh cong!");
+      digitalWrite(ledPin, HIGH);
+      client.subscribe(topic_command);
+    } else {
+      Serial.print("MQTT ket noi that bai, ma loi: ");
+      Serial.println(client.state());
+      Serial.println("Kiem tra IP Broker, cong 1883, Firewall va cau hinh Mosquitto.");
+      delay(3000);
+    }
+  }
+}
+
+void send_rssi(String mac, int rssi) {
+  if (!client.connected()) {
+    Serial.println("Chua ket noi MQTT; bo qua ban tin RSSI.");
+    return;
+  }
+
+  String json_data = "{";
+  json_data += "\"id\":\"" + device_id + "\",";
+  json_data += "\"mac\":\"" + mac + "\",";
+  json_data += "\"rssi\":" + String(rssi);
+  json_data += "}";
+
+  bool published = client.publish(topic_rssi, json_data.c_str());
+  Serial.print("Gui MQTT: ");
+  Serial.println(json_data);
+  if (!published) {
+    Serial.println("Publish that bai; kiem tra ket noi MQTT va topic.");
+  }
+}
+
+void callback(char* topic, byte* payload, unsigned int length) {
+  Serial.print("Nhan ban tin MQTT: ");
+  Serial.println(topic);
+
+  String message;
+  for (unsigned int i = 0; i < length; i++) {
+    message += (char)payload[i];
+  }
+  Serial.print("Noi dung: ");
+  Serial.println(message);
+
+  if (String(topic) == topic_command && message == "start") {
+    Serial.println("Nhan lenh START!");
+    transmitting = true;
+    digitalWrite(ledPin, LOW);
+    delay(1000);
+    digitalWrite(ledPin, HIGH);
+    start_time = millis();
+  }
+}
+
+void mqtt_loop() {
+  if (WiFi.status() != WL_CONNECTED || !client.connected()) {
+    reconnect_mqtt();
+  }
+  client.loop();
+  delay(10);
+}
+
+void setup_mqtt() {
+  setup_wifi();
+  client.setServer(mqtt_server, mqtt_port);
+  client.setCallback(callback);
+  client.setKeepAlive(30);
+  client.setSocketTimeout(5);
+
+  // Ket noi MQTT truoc khi bat dau quet BLE de tranh mat ban tin dau tien.
+  reconnect_mqtt();
+}
+
+#endif
